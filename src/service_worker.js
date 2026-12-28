@@ -19,6 +19,7 @@ import {
   toBase64,
   verifyTranscript,
 } from "./contracts/browserCrypto.ts";
+import { BackendPairingClient } from "./backendClient.js";
 import { canonicalOrigin } from "./grantFlow.js";
 import { detachDebugger, readConsole, runJavaScript } from "./pageDebugger.js";
 
@@ -44,6 +45,22 @@ const CONTROL_STOP_DOMAIN = "continue-browser-control-stop-v1";
 let stopLatched = true;
 let idleTimer;
 let activity = [];
+
+const backendClient = new BackendPairingClient({
+  storage: {
+    async get(key) {
+      return (await chrome.storage.local.get(key))[key];
+    },
+    async set(key, value) {
+      await chrome.storage.local.set({ [key]: value });
+    },
+    async remove(key) {
+      await chrome.storage.local.remove(key);
+    },
+  },
+  onMessage: (message) => emit("browser:backend-message", { message }),
+  onState: (backend) => emit("browser:backend-state", { backend }),
+});
 const tabHandles = new Map();
 
 const idb = (() => {
@@ -1156,6 +1173,7 @@ async function handleUiMessage(message) {
       return {
         connected: !!nativePort,
         paired: !!pairing,
+        backend: backendClient.status(),
         stopped: stopLatched || local.browserStopLatched !== false,
         selectedInstallationId,
         instances,
@@ -1205,6 +1223,19 @@ async function handleUiMessage(message) {
     case "ui:disconnect":
       disconnectNative("user-disconnected");
       return { disconnected: true };
+    case "ui:backend-pair": {
+      const backend = await backendClient.pair(
+        message.pairingInput,
+        message.backendUrl,
+      );
+      note("Paired with Akho backend over WebSocket");
+      return { backend };
+    }
+    case "ui:backend-connect":
+      if (!backendClient.status().paired) await backendClient.restore();
+      return { backend: await backendClient.connect() };
+    case "ui:backend-unpair":
+      return { backend: await backendClient.unpair() };
     default:
       throw new Error("Unsupported extension UI operation");
   }
@@ -1238,3 +1269,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // A service-worker restart must never resume a browser session or pending action.
 void latchStop();
 void ensurePairingRecord().catch(() => undefined);
+// Restoring the backend socket grants no tab access; the stop latch above
+// still governs every browser session after a service-worker restart.
+void backendClient.restore().catch(() => undefined);

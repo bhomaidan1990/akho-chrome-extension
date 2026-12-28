@@ -6,6 +6,7 @@ import {
   matchesPendingOriginGrant,
   PENDING_ORIGIN_GRANT_KEY,
 } from "./grantFlow.js";
+import { parsePairingInput } from "./backendClient.js";
 
 const $ = (id) => document.getElementById(id);
 let state = {};
@@ -155,6 +156,15 @@ function render() {
     : state.connected
       ? "Connected"
       : "Disconnected";
+  const backend = state.backend ?? {};
+  $("backend-state").textContent = backend.connected
+    ? `Connected to ${backend.backendUrl} (${backend.workspaceName ?? backend.workspaceId ?? "workspace"})`
+    : backend.paired
+      ? `Paired with ${backend.backendUrl}, not connected`
+      : "Not paired with a backend";
+  if (backend.backendUrl && document.activeElement !== $("backend-url")) {
+    $("backend-url").value = backend.backendUrl;
+  }
   $("pairing-state").textContent = state.paired
     ? `Paired with Desktop ${state.pairing?.desktopFingerprint ?? ""}`
     : "Not paired";
@@ -300,6 +310,54 @@ $("grant").addEventListener("click", async () => {
   }
 });
 
+$("backend-pair").addEventListener("click", async () => {
+  try {
+    showError("");
+    const pairingInput = $("pairing-input").value;
+    const parsed = parsePairingInput(pairingInput, $("backend-url").value);
+    const pattern = `${new URL(parsed.backendUrl).origin}/*`;
+    const permitted =
+      (await chrome.permissions.contains({ origins: [pattern] })) ||
+      (await chrome.permissions.request({ origins: [pattern] }));
+    if (!permitted) {
+      throw new Error("Chrome did not grant access to the backend origin");
+    }
+    const result = await send("ui:backend-pair", {
+      pairingInput,
+      backendUrl: parsed.backendUrl,
+    });
+    $("pairing-input").value = "";
+    state.backend = result.backend;
+    render();
+  } catch (error) {
+    showError(error);
+    await refresh().catch(() => undefined);
+  }
+});
+
+$("backend-connect").addEventListener("click", async () => {
+  try {
+    showError("");
+    const result = await send("ui:backend-connect");
+    state.backend = result.backend;
+    render();
+  } catch (error) {
+    showError(error);
+    await refresh().catch(() => undefined);
+  }
+});
+
+$("backend-unpair").addEventListener("click", async () => {
+  try {
+    showError("");
+    const result = await send("ui:backend-unpair");
+    state.backend = result.backend;
+    render();
+  } catch (error) {
+    showError(error);
+  }
+});
+
 $("disconnect").addEventListener("click", async () => {
   try {
     showError("");
@@ -320,6 +378,9 @@ chrome.runtime.onMessage.addListener((message) => {
     render();
   } else if (message.type === "browser:state") {
     state = { ...state, ...message };
+    render();
+  } else if (message.type === "browser:backend-state") {
+    state.backend = message.backend;
     render();
   } else if (message.type === "browser:activity") {
     state.activity = message.activity ?? [];

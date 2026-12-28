@@ -5,10 +5,15 @@
   "type": "module",
   "scripts": {
     "build": "vite build --config vite.config.ts",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/backend-client.test.mjs test/grant-flow.test.mjs test/manifest.test.mjs test/policy.test.mjs",
+    "test:integration": "node --test test/broker-extension.test.mjs test/chrome-permissions.test.mjs test/native-host-chrome.test.mjs test/page-debugger-chrome.test.mjs",
+    "package": "npm run build && rm -f akho-chrome-extension.zip && cd dist && zip -qr ../akho-chrome-extension.zip . && cd .. && unzip -l akho-chrome-extension.zip"
   },
   "devDependencies": {
     "vite": "8.4.5",
     "puppeteer": "^26.3.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

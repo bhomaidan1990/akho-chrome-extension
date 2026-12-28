@@ -24,6 +24,21 @@
         <button id="connect">Connect</button>
       </section>
 
+      <section aria-labelledby="backend-title">
+        <h2 id="backend-title">Akho backend</h2>
+        <p id="backend-state">Not paired with a backend</p>
+        <label for="backend-url">Backend URL</label>
+        <input id="backend-url" type="url" value="http://127.0.0.1:8080" autocomplete="off" />
+        <label for="pairing-input">Pairing code or token</label>
+        <input id="pairing-input" type="password" autocomplete="off" placeholder="Code, token, pairing link, or JSON" />
+        <div class="actions">
+          <button id="backend-pair">Pair</button>
+          <button id="backend-connect" class="secondary">Connect</button>
+          <button id="backend-unpair" class="secondary">Unpair</button>
+        </div>
+        <p class="hint">Plain http is accepted on loopback only. Use https, or a tunnel to loopback, for a remote backend.</p>
+      </section>
+
       <section aria-labelledby="pairing-title">
         <h2 id="pairing-title">Pairing</h2>
         <p id="pairing-state">Not paired</p>

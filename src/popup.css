@@ -54,6 +54,7 @@ section {
   padding: 13px 0;
 }
 button,
+input,
 select {
   min-height: 34px;
   border-radius: 7px;
@@ -92,8 +93,13 @@ label {
   margin-bottom: 4px;
   opacity: 0.8;
 }
+input,
 select {
   width: 100%;
+}
+input {
+  background: transparent;
+  color: inherit;
 }
 .actions {
   display: flex;

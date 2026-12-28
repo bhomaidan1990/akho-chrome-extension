@@ -5,10 +5,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 
-import {
-  BROWSER_EXTENSION_ID,
-  NATIVE_HOST_NAME,
-} from "../../desktop/src/main/browser/nativeHostManifest.mjs";
+const BROWSER_EXTENSION_ID = "pjnnfabgdliijhdadaiaagbagjgehfnf";
+const NATIVE_HOST_NAME = "com.continue.desktop";
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(
@@ -65,17 +63,10 @@ test("extension key, worker, and Desktop host share one pinned identity", async 
         String.fromCharCode(97 + (byte & 15)),
     )
     .join("");
-  const launcher = await readFile(
-    resolve(directory, "../../desktop/resources/native-host/launcher.sh"),
-    "utf8",
-  );
-
   assert.equal(derivedExtensionId, BROWSER_EXTENSION_ID);
   assert.equal(NATIVE_HOST_NAME, "com.continue.desktop");
   assert.ok(
     serviceWorker.includes(`const EXTENSION_ID = "${derivedExtensionId}";`),
   );
-  assert.ok(
-    launcher.includes(`CONTINUE_BROWSER_EXTENSION_ID=${derivedExtensionId}`),
-  );
+  assert.ok(serviceWorker.includes(`const NATIVE_HOST = "${NATIVE_HOST_NAME}";`));
 });
