@@ -18,7 +18,7 @@ import {
   shortAuthenticationString,
   toBase64,
   verifyTranscript,
-} from "../../shared/contracts/browserCrypto.ts";
+} from "./contracts/browserCrypto.ts";
 import { canonicalOrigin } from "./grantFlow.js";
 import { detachDebugger, readConsole, runJavaScript } from "./pageDebugger.js";
 

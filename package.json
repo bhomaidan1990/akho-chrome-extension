@@ -1,5 +1,5 @@
 {
-  "name": "@continuedev/browser-extension",
+  "name": "akho-chrome-extension",
   "version": "1.0.0",
   "private": true,
   "type": "module",
