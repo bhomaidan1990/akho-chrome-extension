@@ -36,8 +36,10 @@ function parseFrames(buf, onText) {
 
 test("headless Chrome extension pairs with backend WebSocket endpoint", { skip: !process.env.CHROME_BIN, timeout: 60000 }, async (t) => {
   const received = [];
+  const backendSockets = [];
   const server = createServer((req, res) => { res.writeHead(404).end(); });
   server.on("upgrade", (req, socket) => {
+    backendSockets.push(socket);
     assert.equal(req.url, "/api/browser-extension");
     const accept = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
     socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
@@ -47,7 +49,8 @@ test("headless Chrome extension pairs with backend WebSocket endpoint", { skip: 
         const msg = JSON.parse(text);
         received.push(msg);
         if (msg.type === "bridge:discover") {
-          socket.write(wsFrame(JSON.stringify({ type: "pair:complete", pairingId: "pair-headless", installationId: "install-headless" })));
+          const pairingId = msg.pairingId === "pair-headless" ? "pair-headless-2" : "pair-headless";
+          socket.write(wsFrame(JSON.stringify({ type: "pair:complete", pairingId, installationId: "install-headless" })));
           socket.write(wsFrame(JSON.stringify({ type: "bridge:connected", installationId: "install-headless" })));
         }
       });
@@ -100,5 +103,14 @@ test("headless Chrome extension pairs with backend WebSocket endpoint", { skip: 
   await sleep(500);
   const stored = await evaluate(`chrome.storage.local.get("backendSocketPairing").then(r=>JSON.stringify(r))`);
   assert.match(stored, /pair-headless/);
+  backendSockets[0].destroy();
+  for (let i = 0; i < 100 && !received.some((m) => m.pairingId === "pair-headless"); i++) await sleep(200);
+  assert.ok(received.some((m) => m.type === "bridge:discover" && m.pairingId === "pair-headless" && m.installationId === "install-headless"), "reconnect presents persisted pairing, received=" + JSON.stringify(received));
+  let repaired = "";
+  for (let i = 0; i < 50 && !repaired.includes("pair-headless-2"); i++) {
+    repaired = await evaluate(`chrome.storage.local.get("backendSocketPairing").then(r=>JSON.stringify(r))`);
+    await sleep(200);
+  }
+  assert.match(repaired, /pair-headless-2/);
   cdp.close();
 });

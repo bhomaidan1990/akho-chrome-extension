@@ -31,6 +31,7 @@ const MAX_TAB_LIST_BYTES = 16 * 1024;
 
 let nativePort;
 let backendSocket;
+let lastBackendError;
 let selectedInstallationId;
 let instances = [];
 let profileId;
@@ -237,11 +238,17 @@ async function connectBackend(endpoint) {
         });
       },
       onState: (socketState) => {
+        if (socketState.lastError && socketState.lastError !== lastBackendError) {
+          note(socketState.lastError, "warning");
+        }
+        lastBackendError = socketState.lastError;
         emit("browser:state", {
           connected: socketState.connected || Boolean(nativePort),
           paired: Boolean(pairing || socketState.paired),
           stopped: stopLatched,
           backendEndpoint: socketState.endpoint,
+          backend: socketState,
+          backendError: socketState.lastError ?? null,
         });
       },
     });
@@ -1195,6 +1202,8 @@ async function handleUiMessage(message) {
         paired: !!pairing,
         stopped: stopLatched || local.browserStopLatched !== false,
         selectedInstallationId,
+        backend: backendSocket?.state() ?? null,
+        backendError: backendSocket?.state().lastError ?? null,
         instances,
         profileId: (await identity()).profileId,
         activity: local.browserActivity,

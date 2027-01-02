@@ -48,6 +48,7 @@ export function createBackendSocket(options = {}) {
   let timer;
   let userClosed = true;
   let generation = 0;
+  let lastError;
 
   async function loadPersisted() {
     if (!storage) return undefined;
@@ -70,6 +71,9 @@ export function createBackendSocket(options = {}) {
       paired: Boolean(persisted?.pairingId),
       pairingId: persisted?.pairingId,
       installationId: persisted?.installationId,
+      lastError,
+      reconnectAttempt: attempt,
+      reconnecting: Boolean(timer),
     };
   }
 
@@ -77,7 +81,8 @@ export function createBackendSocket(options = {}) {
     onState(state());
   }
 
-  async function failClosed(reason) {
+  async function failClosed(reason, message) {
+    lastError = message ?? `Backend pairing rejected (${reason}), pair again explicitly`;
     userClosed = true;
     generation += 1;
     if (timer) cancel(timer);
@@ -96,71 +101,150 @@ export function createBackendSocket(options = {}) {
 
   async function inspect(message) {
     if (message?.type === "pair:complete") {
-      if (!message.pairingId) return failClosed("stale-pairing");
+      if (typeof message.pairingId !== "string" || !message.pairingId) {
+        await failClosed("stale-pairing");
+        return false;
+      }
+      if (
+        message.installationId !== undefined &&
+        (typeof message.installationId !== "string" || !message.installationId)
+      ) {
+        await failClosed("stale-pairing");
+        return false;
+      }
+      if (
+        persisted?.installationId &&
+        message.installationId &&
+        message.installationId !== persisted.installationId
+      ) {
+        await failClosed(
+          "stale-pairing",
+          "Backend pairing belongs to a different installation, stale pairing cleared, pair again explicitly",
+        );
+        return false;
+      }
       await savePersisted({
         endpoint,
         pairingId: message.pairingId,
         installationId: message.installationId ?? persisted?.installationId,
         pairedAt: Date.now(),
       });
-      return undefined;
+      attempt = 0;
+      lastError = undefined;
+      return true;
     }
-    if (
-      (message?.type === "pair:revoked" || message?.type === "pair:denied") &&
-      persisted?.pairingId &&
-      message.pairingId &&
-      message.pairingId !== persisted.pairingId
-    ) {
-      return failClosed("stale-pairing");
+    if (message?.type === "pair:revoked" || message?.type === "pair:denied") {
+      if (
+        persisted?.pairingId &&
+        message.pairingId &&
+        message.pairingId !== persisted.pairingId
+      ) {
+        await failClosed("stale-pairing");
+        return false;
+      }
+      lastError =
+        message.type === "pair:revoked"
+          ? "Backend pairing was revoked, stale pairing cleared, pair again explicitly"
+          : "Backend denied the pairing request";
+      if (persisted?.pairingId) {
+        const reason = lastError;
+        await failClosed("pairing-invalidated", reason);
+      }
+      return true;
     }
-    if (
-      message?.type === "bridge:connected" &&
-      persisted?.installationId &&
-      message.installationId &&
-      message.installationId !== persisted.installationId
-    ) {
-      return failClosed("stale-pairing");
+    if (message?.type === "bridge:connected") {
+      if (
+        persisted?.installationId &&
+        message.installationId &&
+        message.installationId !== persisted.installationId
+      ) {
+        await failClosed(
+          "stale-pairing",
+          "Backend installation changed, stale pairing cleared, pair again explicitly",
+        );
+        return false;
+      }
+      attempt = 0;
+      lastError = undefined;
     }
-    return undefined;
+    if (message?.type === "bridge:instances") attempt = 0;
+    return true;
   }
 
   function open(gen) {
     socket = new WebSocketImpl(endpoint);
-    socket.addEventListener("open", () => {
-      if (gen !== generation || userClosed) return;
-      attempt = 0;
+    const current = socket;
+    current.addEventListener("open", () => {
+      if (gen !== generation || userClosed || socket !== current) return;
       emitState();
-      send({ type: "bridge:discover" });
+      send({
+        type: "bridge:discover",
+        ...(persisted?.pairingId ? { pairingId: persisted.pairingId } : {}),
+        ...(persisted?.installationId
+          ? { installationId: persisted.installationId }
+          : {}),
+      });
     });
-    socket.addEventListener("message", (event) => {
+    current.addEventListener("message", (event) => {
       if (gen !== generation) return;
       let message;
       try {
         message = JSON.parse(String(event.data));
       } catch {
-        void failClosed("invalid-message");
+        void failClosed(
+          "invalid-message",
+          "Backend sent an invalid message, pairing cleared, pair again explicitly",
+        );
         return;
       }
-      void inspect(message).then((rejected) => {
-        if (!rejected) onMessage(message);
-        emitState();
-      });
+      void inspect(message)
+        .then((forward) => {
+          if (forward) onMessage(message);
+          emitState();
+        })
+        .catch(() =>
+          failClosed(
+            "pairing-storage",
+            "Backend pairing state could not be saved, pairing cleared, pair again explicitly",
+          ),
+        );
     });
-    socket.addEventListener("close", () => {
-      if (gen !== generation) return;
+    current.addEventListener("close", (event) => {
+      if (gen !== generation || socket !== current) return;
       socket = undefined;
-      emitState();
-      if (userClosed) return;
+      if (userClosed) {
+        emitState();
+        return;
+      }
+      const code = typeof event?.code === "number" ? event.code : 1006;
+      const reason = typeof event?.reason === "string" ? event.reason : "";
+      if (
+        code === 1008 ||
+        code === 4401 ||
+        code === 4403 ||
+        /stale|revoked|unauthori[sz]ed|pairing/i.test(reason)
+      ) {
+        void failClosed(
+          "stale-pairing",
+          `Backend rejected the pairing (close ${code}${reason ? `: ${reason}` : ""}), stale pairing cleared, pair again explicitly`,
+        );
+        return;
+      }
       const delay = backoffDelay(attempt);
       attempt += 1;
+      lastError = `Backend WebSocket closed (code ${code}${reason ? `: ${reason}` : ""}), reconnecting in ${delay} ms`;
       timer = schedule(() => {
         timer = undefined;
         if (!userClosed && gen === generation) open(gen);
       }, delay);
+      emitState();
     });
-    socket.addEventListener("error", () => {
+    current.addEventListener("error", () => {
+      if (gen !== generation || socket !== current || userClosed) return;
+      lastError = "Backend WebSocket error, waiting to reconnect";
+      emitState();
       try {
-        socket?.close();
+        current.close();
       } catch {
         /* close handler reconnects */
       }
@@ -178,6 +262,7 @@ export function createBackendSocket(options = {}) {
       await savePersisted(undefined);
     }
     userClosed = false;
+    lastError = undefined;
     generation += 1;
     if (timer) cancel(timer);
     timer = undefined;
@@ -194,13 +279,19 @@ export function createBackendSocket(options = {}) {
 
   function send(message) {
     if (socket?.readyState !== 1) {
-      throw new Error("Backend WebSocket is not connected");
+      throw new Error(
+        lastError
+          ? `Backend WebSocket is not connected: ${lastError}`
+          : "Backend WebSocket is not connected",
+      );
     }
     socket.send(JSON.stringify(message));
   }
 
   function disconnect() {
     userClosed = true;
+    lastError = undefined;
+    attempt = 0;
     generation += 1;
     if (timer) cancel(timer);
     timer = undefined;
