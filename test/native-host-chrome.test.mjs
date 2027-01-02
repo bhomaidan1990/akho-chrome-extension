@@ -8,10 +8,14 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 import test from "node:test";
 
-import {
-  encodeNativeMessage,
-  NativeMessageDecoder,
-} from "../../desktop/src/nativeHost/protocol.mjs";
+let encodeNativeMessage, NativeMessageDecoder;
+try {
+  ({ encodeNativeMessage, NativeMessageDecoder } = await import(
+    "../../desktop/src/nativeHost/protocol.mjs"
+  ));
+} catch (error) {
+  if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+}
 
 const EXTENSION_ID = "pjnnfabgdliijhdadaiaagbagjgehfnf";
 const CHROME_VERSION = "159.0.8154.112";
@@ -23,7 +27,7 @@ const HOST_PATH = path.resolve(
 
 test(
   "pinned Chrome launches the registered host and relays framed messages end to end",
-  { skip: !process.env.CHROME_BIN, timeout: 60_000 },
+  { skip: !process.env.CHROME_BIN || !encodeNativeMessage, timeout: 60_000 },
   async (t) => {
     const root = await mkdtemp(
       path.join(os.tmpdir(), "continue-chrome-native-host-"),

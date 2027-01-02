@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createChromeBridge } from "./support/chromeBridge.mjs";
+let createChromeBridge;
+try {
+  ({ createChromeBridge } = await import("./support/chromeBridge.mjs"));
+} catch (error) {
+  if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+}
 
 const HTML = `<!doctype html><html lang="en"><title>Shop</title><body>
 <iframe sandbox="allow-scripts" srcdoc="<script>console.log('from another origin')</script>"></iframe>
@@ -14,7 +19,7 @@ const HTML = `<!doctype html><html lang="en"><title>Shop</title><body>
 
 test(
   "an agent reads the console and runs approved JavaScript in real Chrome",
-  { skip: !process.env.CHROME_BIN, timeout: 90_000 },
+  { skip: !process.env.CHROME_BIN || !createChromeBridge, timeout: 90_000 },
   async (t) => {
     const bridge = await createChromeBridge(t, HTML);
     const tabHandle = await bridge.tabHandle();

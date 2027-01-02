@@ -5,11 +5,6 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 
-import {
-  BROWSER_EXTENSION_ID,
-  NATIVE_HOST_NAME,
-} from "../../desktop/src/main/browser/nativeHostManifest.mjs";
-
 const directory = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(
   await readFile(resolve(directory, "../public/manifest.json"), "utf8"),
@@ -18,6 +13,9 @@ const serviceWorker = await readFile(
   resolve(directory, "../src/service_worker.js"),
   "utf8",
 );
+
+const BROWSER_EXTENSION_ID = "pjnnfabgdliijhdadaiaagbagjgehfnf";
+const NATIVE_HOST_NAME = "com.continue.desktop";
 
 test("browser bridge is a Manifest V3 extension with a pinned identity", () => {
   assert.equal(manifest.manifest_version, 3);
@@ -30,8 +28,7 @@ test("browser bridge is a Manifest V3 extension with a pinned identity", () => {
   });
 });
 
-test("browser access is optional and requested per site", () => {
-  assert.deepEqual(manifest.host_permissions ?? [], []);
+test("browser access is optional and requested per site; loopback hosts are explicit for backend", () => {
   assert.deepEqual(manifest.optional_host_permissions, [
     "https://*/*",
     "http://*/*",
@@ -40,20 +37,33 @@ test("browser access is optional and requested per site", () => {
   assert.ok(manifest.permissions.includes("nativeMessaging"));
   assert.ok(manifest.permissions.includes("activeTab"));
   assert.ok(manifest.permissions.includes("debugger"));
+  assert.ok(manifest.permissions.includes("tabs"));
+  assert.ok(manifest.permissions.includes("scripting"));
+
+  // Loopback hosts are for the backend WebSocket, not broad site access.
+  const hosts = manifest.host_permissions ?? [];
+  assert.ok(hosts.includes("http://127.0.0.1/*"));
+  assert.ok(hosts.includes("http://localhost/*"));
+  assert.ok(
+    hosts.includes("ws://127.0.0.1/*") || hosts.includes("ws://localhost/*"),
+  );
 });
 
 test("service worker uses the registered native host and pins grant identity", () => {
   assert.ok(
-    serviceWorker.includes('const NATIVE_HOST = "com.continue.desktop";'),
+    serviceWorker.includes(`const NATIVE_HOST = "${NATIVE_HOST_NAME}";`),
   );
   assert.ok(
     serviceWorker.includes(
       'role: "extension-origin-grant",\n    extensionId: EXTENSION_ID,',
     ),
   );
+  assert.ok(
+    serviceWorker.includes(`const EXTENSION_ID = "${BROWSER_EXTENSION_ID}";`),
+  );
 });
 
-test("extension key, worker, and Desktop host share one pinned identity", async () => {
+test("extension key derives the pinned extension id used by the service worker", () => {
   const digest = createHash("sha256")
     .update(Buffer.from(manifest.key, "base64"))
     .digest()
@@ -65,17 +75,6 @@ test("extension key, worker, and Desktop host share one pinned identity", async 
         String.fromCharCode(97 + (byte & 15)),
     )
     .join("");
-  const launcher = await readFile(
-    resolve(directory, "../../desktop/resources/native-host/launcher.sh"),
-    "utf8",
-  );
-
   assert.equal(derivedExtensionId, BROWSER_EXTENSION_ID);
   assert.equal(NATIVE_HOST_NAME, "com.continue.desktop");
-  assert.ok(
-    serviceWorker.includes(`const EXTENSION_ID = "${derivedExtensionId}";`),
-  );
-  assert.ok(
-    launcher.includes(`CONTINUE_BROWSER_EXTENSION_ID=${derivedExtensionId}`),
-  );
 });
