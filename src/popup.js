@@ -226,6 +226,16 @@ $("connect").addEventListener("click", async () => {
   }
 });
 
+$("connect-backend").addEventListener("click", async () => {
+  try {
+    showError("");
+    await send("ui:connect-backend", { endpoint: $("backend-endpoint").value });
+    await refresh();
+  } catch (error) {
+    showError(error);
+  }
+});
+
 $("pair").addEventListener("click", async () => {
   try {
     showError("");

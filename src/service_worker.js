@@ -21,6 +21,7 @@ import {
 } from "./contracts/browserCrypto.ts";
 import { canonicalOrigin } from "./grantFlow.js";
 import { detachDebugger, readConsole, runJavaScript } from "./pageDebugger.js";
+import { createBackendSocket, DEFAULT_BACKEND_ENDPOINT } from "./backendSocket.js";
 
 const NATIVE_HOST = "com.continue.desktop";
 const EXTENSION_ID = "pjnnfabgdliijhdadaiaagbagjgehfnf";
@@ -29,6 +30,7 @@ const STARTED_PORT_IDLE_MS = 30 * 60_000;
 const MAX_TAB_LIST_BYTES = 16 * 1024;
 
 let nativePort;
+let backendSocket;
 let selectedInstallationId;
 let instances = [];
 let profileId;
@@ -200,6 +202,7 @@ function latchStop() {
 
 function disconnectNative(reason) {
   clearIdleTimer();
+  backendSocket?.disconnect();
   const port = nativePort;
   nativePort = undefined;
   pendingPairing = undefined;
@@ -220,9 +223,42 @@ function disconnectNative(reason) {
   });
 }
 
+function transportConnected() {
+  return Boolean(nativePort || backendSocket?.state().connected);
+}
+
+async function connectBackend(endpoint) {
+  if (!backendSocket) {
+    backendSocket = createBackendSocket({
+      storage: chrome.storage.local,
+      onMessage: (message) => {
+        void handleNativeMessage(message).catch((error) => {
+          note(error instanceof Error ? error.message : "Backend WebSocket error", "error");
+        });
+      },
+      onState: (socketState) => {
+        emit("browser:state", {
+          connected: socketState.connected || Boolean(nativePort),
+          paired: Boolean(pairing || socketState.paired),
+          stopped: stopLatched,
+          backendEndpoint: socketState.endpoint,
+        });
+      },
+    });
+  }
+  const result = await backendSocket.connect(endpoint || DEFAULT_BACKEND_ENDPOINT, { explicit: true });
+  note("Connecting to Akho backend over WebSocket");
+  return result;
+}
+
 function sendNative(message) {
+  if (backendSocket?.state().connected) {
+    backendSocket.send(message);
+    refreshIdleTimer();
+    return;
+  }
   if (!nativePort)
-    throw new Error("Desktop Native Messaging port is not connected");
+    throw new Error("Desktop bridge is not connected");
   nativePort.postMessage(message);
   refreshIdleTimer();
 }
@@ -296,8 +332,8 @@ async function ensurePairingRecord() {
 }
 
 async function startPairing() {
-  if (!nativePort || !selectedInstallationId) {
-    throw new Error("Connect to a Continue Desktop instance first");
+  if (!transportConnected() || !selectedInstallationId) {
+    throw new Error("Connect to an Akho backend or Desktop instance first");
   }
   // Pairing is a separate, explicit user operation and is permitted while
   // the agent-facing browser session remains stopped.
@@ -824,7 +860,8 @@ async function handleNativeMessage(message) {
       emit("browser:instances", { instances });
       return;
     case "bridge:connected":
-      note("Connected to Continue Desktop");
+      if (message.installationId) selectedInstallationId = message.installationId;
+      note("Connected to Akho backend");
       emit("browser:state", {
         connected: true,
         paired: !!pairing,
@@ -842,7 +879,7 @@ async function handleNativeMessage(message) {
       pendingPairing = undefined;
       note("Desktop rejected the pairing request", "warning");
       emit("browser:state", {
-        connected: !!nativePort,
+        connected: transportConnected(),
         paired: !!pairing,
         stopped: stopLatched,
         challenge: null,
@@ -886,7 +923,7 @@ async function handleNativeMessage(message) {
         "warning",
       );
       emit("browser:state", {
-        connected: !!nativePort,
+        connected: transportConnected(),
         paired: false,
         stopped: true,
         challenge: null,
@@ -1075,7 +1112,7 @@ async function stopBrowserSession(notifyDesktop = true) {
   }
   note("Browser bridge stopped by user", "warning");
   emit("browser:state", {
-    connected: !!nativePort,
+    connected: transportConnected(),
     paired: !!pairing,
     stopped: true,
   });
@@ -1154,7 +1191,7 @@ async function handleUiMessage(message) {
         lastDesktopGrantResult: null,
       });
       return {
-        connected: !!nativePort,
+        connected: transportConnected(),
         paired: !!pairing,
         stopped: stopLatched || local.browserStopLatched !== false,
         selectedInstallationId,
@@ -1180,6 +1217,8 @@ async function handleUiMessage(message) {
       if (!nativePort) await connectNative();
       await chooseDesktop(message.installationId);
       return { connecting: true };
+    case "ui:connect-backend":
+      return await connectBackend(message.endpoint);
     case "ui:pair":
       await ensurePairingRecord();
       await startPairing();
