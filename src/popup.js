@@ -158,6 +158,14 @@ function render() {
   $("pairing-state").textContent = state.paired
     ? `Paired with Desktop ${state.pairing?.desktopFingerprint ?? ""}`
     : "Not paired";
+  const backendError = state.backendError ?? state.backend?.lastError;
+  $("backend-state").textContent = backendError
+    ? backendError
+    : state.backend?.paired
+      ? "Backend paired"
+      : state.backend?.connected
+        ? "Backend connected, not paired"
+        : "";
   $("profile").textContent = state.profileId
     ? `Profile ${state.profileId.slice(0, 8)}`
     : "";
