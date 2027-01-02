@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -8,10 +9,15 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer";
 import test from "node:test";
 
-import {
-  encodeNativeMessage,
-  NativeMessageDecoder,
-} from "../../desktop/src/nativeHost/protocol.mjs";
+let encodeNativeMessage, NativeMessageDecoder;
+const desktopPresent = existsSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../desktop"),
+);
+if (desktopPresent) {
+  ({ encodeNativeMessage, NativeMessageDecoder } = await import(
+    "../../desktop/src/nativeHost/protocol.mjs"
+  ));
+}
 
 const EXTENSION_ID = "pjnnfabgdliijhdadaiaagbagjgehfnf";
 const CHROME_VERSION = "159.0.8154.112";
@@ -23,7 +29,7 @@ const HOST_PATH = path.resolve(
 
 test(
   "pinned Chrome launches the registered host and relays framed messages end to end",
-  { skip: !process.env.CHROME_BIN, timeout: 60_000 },
+  { skip: !process.env.CHROME_BIN || !encodeNativeMessage, timeout: 60_000 },
   async (t) => {
     const root = await mkdtemp(
       path.join(os.tmpdir(), "continue-chrome-native-host-"),

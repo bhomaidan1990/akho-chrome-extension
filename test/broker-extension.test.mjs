@@ -1,7 +1,19 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { createBridge, until } from "./support/bridgeHarness.mjs";
+let createBridge, until;
+const desktopPresent = existsSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../desktop"),
+);
+if (desktopPresent) {
+  ({ createBridge, until } = await import("./support/bridgeHarness.mjs"));
+}
+const brokerTest = createBridge
+  ? test
+  : (name, fn) => test(name, { skip: "desktop broker harness unavailable" }, fn);
 
 const page = (body) =>
   `<!doctype html><html lang="en"><body>${body}</body></html>`;
@@ -12,7 +24,7 @@ const site = (body, url = "https://example.com/") => ({
 const find = (snapshot, label) =>
   snapshot.elements.find((element) => element.label === label);
 
-test("an approved default-port site is listed and readable", async (t) => {
+brokerTest("an approved default-port site is listed and readable", async (t) => {
   const bridge = await (
     await createBridge(t, [
       site("<p>Secure</p>"),
@@ -25,7 +37,7 @@ test("an approved default-port site is listed and readable", async (t) => {
   assert.match((await bridge.read(handles[0])).text, /Secure/);
 });
 
-test("parallel first requests share one session and never reuse a nonce", async (t) => {
+brokerTest("parallel first requests share one session and never reuse a nonce", async (t) => {
   const bridge = await (
     await createBridge(t, [
       site("<p>One</p>"),
@@ -50,7 +62,7 @@ test("parallel first requests share one session and never reuse a nonce", async 
   assert.equal(new Set(bridge.frames.map((frame) => frame.sessionId)).size, 1);
 });
 
-test("every link on a 500-link page is reachable without dropping the bridge", async (t) => {
+brokerTest("every link on a 500-link page is reachable without dropping the bridge", async (t) => {
   const links = Array.from(
     { length: 500 },
     (_, index) => `<a href="/item/${index}">Catalogue entry ${index}</a>`,
@@ -76,7 +88,7 @@ test("every link on a 500-link page is reachable without dropping the bridge", a
   assert.equal(bridge.broker.isStopped, false);
 });
 
-test("controls after a long article can be read and clicked", async (t) => {
+brokerTest("controls after a long article can be read and clicked", async (t) => {
   const article = Array.from(
     { length: 200 },
     () => `<p>${"Long article text. ".repeat(20)}</p>`,
@@ -103,7 +115,7 @@ test("controls after a long article can be read and clicked", async (t) => {
   assert.equal(clicks, 1);
 });
 
-test("a second chat waits for an active one and takes over an idle one", async (t) => {
+brokerTest("a second chat waits for an active one and takes over an idle one", async (t) => {
   const bridge = await (await createBridge(t, [site("<p>Hi</p>")])).ready();
   const [firstHandle] = await bridge.handles("chat-a");
   const blocked = await bridge.request({ kind: "list-tabs" }, "chat-b");
@@ -122,7 +134,7 @@ test("a second chat waits for an active one and takes over an idle one", async (
   assert.equal(stale.code, "stale-target");
 });
 
-test("forms with a high-impact submit control are never offered", async (t) => {
+brokerTest("forms with a high-impact submit control are never offered", async (t) => {
   const form = (id, controls) =>
     `<form id="${id}" method="post" action="/send"><label>Note<input name="note"></label>${controls}</form>`;
   const bridge = await (
@@ -142,7 +154,7 @@ test("forms with a high-impact submit control are never offered", async (t) => {
   assert.deepEqual((await bridge.read(tabHandle)).forms, []);
 });
 
-test("form approval shows every value and rejects a later change", async (t) => {
+brokerTest("form approval shows every value and rejects a later change", async (t) => {
   const bridge = await (
     await createBridge(t, [
       site(
@@ -181,7 +193,7 @@ test("form approval shows every value and rejects a later change", async (t) => 
   assert.equal(submits, 1);
 });
 
-test("link approval shows the real destination", async (t) => {
+brokerTest("link approval shows the real destination", async (t) => {
   const bridge = await (
     await createBridge(t, [site('<a href="https://evil.example/x">Next</a>')])
   ).ready();
@@ -205,7 +217,7 @@ test("link approval shows the real destination", async (t) => {
   assert.equal(plan.code, "unsupported");
 });
 
-test("both sides show the pairing code until Desktop decides", async (t) => {
+brokerTest("both sides show the pairing code until Desktop decides", async (t) => {
   let confirm;
   const bridge = await createBridge(t, [site("")], {
     confirmPairing: () => new Promise((resolve) => (confirm = resolve)),
@@ -228,7 +240,7 @@ test("both sides show the pairing code until Desktop decides", async (t) => {
   assert.equal((await bridge.ui("ui:get-state")).challenge, null);
 });
 
-test("revoking works while the audit log is broken", async (t) => {
+brokerTest("revoking works while the audit log is broken", async (t) => {
   const bridge = await (await createBridge(t, [site("")])).ready();
   bridge.state.auditFails = true;
   await assert.rejects(bridge.broker.revokeAll(), /audit disk failure/);
@@ -242,7 +254,7 @@ test("revoking works while the audit log is broken", async (t) => {
   );
 });
 
-test("denied and failed requests are audited as such", async (t) => {
+brokerTest("denied and failed requests are audited as such", async (t) => {
   const bridge = await (await createBridge(t, [site("<p>Hi</p>")])).ready();
   const [tabHandle] = await bridge.handles();
   await bridge.request({
@@ -260,7 +272,7 @@ test("denied and failed requests are audited as such", async (t) => {
   assert.equal(bridge.audit.at(-1).outcome, "failed");
 });
 
-test("site grants end with the session and can be revoked one by one", async (t) => {
+brokerTest("site grants end with the session and can be revoked one by one", async (t) => {
   const bridge = await (
     await createBridge(t, [
       site("<p>One</p>"),
@@ -287,7 +299,7 @@ test("site grants end with the session and can be revoked one by one", async (t)
   assert.equal((await bridge.handles()).length, 0);
 });
 
-test("action plans run key presses and report completed steps on failure", async (t) => {
+brokerTest("action plans run key presses and report completed steps on failure", async (t) => {
   const bridge = await (
     await createBridge(t, [
       site(
@@ -332,7 +344,7 @@ test("action plans run key presses and report completed steps on failure", async
   assert.match(partial.message, /1 of 2 steps already ran/);
 });
 
-test("a reopened popup can recover the grant result", async (t) => {
+brokerTest("a reopened popup can recover the grant result", async (t) => {
   const bridge = await (await createBridge(t, [site("")])).ready();
   const requestId = await bridge.grant(1);
   const { lastDesktopGrantResult } = await bridge.ui("ui:get-state");
@@ -346,7 +358,7 @@ test("a reopened popup can recover the grant result", async (t) => {
   );
 });
 
-test("an invalid form action does not make the page unreadable", async (t) => {
+brokerTest("an invalid form action does not make the page unreadable", async (t) => {
   const bridge = await (
     await createBridge(t, [
       site(
@@ -360,7 +372,7 @@ test("an invalid form action does not make the page unreadable", async (t) => {
   assert.deepEqual(snapshot.forms, []);
 });
 
-test("a base element cannot disguise a cross-origin form action", async (t) => {
+brokerTest("a base element cannot disguise a cross-origin form action", async (t) => {
   const bridge = await (
     await createBridge(t, [
       site(
@@ -372,7 +384,7 @@ test("a base element cannot disguise a cross-origin form action", async (t) => {
   assert.deepEqual((await bridge.read(tabHandle)).forms, []);
 });
 
-test("stopping closes an approval that is still open", async (t) => {
+brokerTest("stopping closes an approval that is still open", async (t) => {
   const bridge = await (
     await createBridge(t, [site('<button type="button">Open</button>')])
   ).ready();
@@ -393,7 +405,7 @@ test("stopping closes an approval that is still open", async (t) => {
   assert.equal((await click).ok, false);
 });
 
-test("UI operations are refused unless an extension page sends them", async (t) => {
+brokerTest("UI operations are refused unless an extension page sends them", async (t) => {
   const bridge = await (await createBridge(t, [site("<p>Hi</p>")])).ready();
   for (const sender of [
     { id: "extension", url: "https://example.com/", tab: { id: 1 } },

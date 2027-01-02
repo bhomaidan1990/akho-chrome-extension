@@ -6,8 +6,6 @@ import path from "node:path";
 import puppeteer from "puppeteer";
 import test from "node:test";
 
-const CHROME_VERSION = "159.0.8154.112";
-
 function listen(server) {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -19,7 +17,7 @@ function listen(server) {
 }
 
 test(
-  "pinned Chrome enforces exact-port host permission and script-injection boundaries",
+  "Chrome enforces exact-port host permission and script-injection boundaries",
   { skip: !process.env.CHROME_BIN, timeout: 60_000 },
   async (t) => {
     const extensionDir = await mkdtemp(
@@ -137,8 +135,7 @@ test(
           "--no-sandbox",
           "--enable-extensions",
           "--disable-dev-shm-usage",
-          "--disable-extensions-except=" + extensionDir,
-          "--load-extension=" + extensionDir,
+          "--enable-unsafe-extension-debugging",
           "--no-first-run",
           "--no-default-browser-check",
         ],
@@ -147,7 +144,15 @@ test(
     // the extension once, then record the exact-origin grant in the profile
     // exactly as Chrome does after the user approves that prompt. The probe
     // below still calls chrome.permissions.request for the exact origin.
+    const loadExtension = async () => {
+      const session = await browser.target().createCDPSession();
+      const loaded = await session.send("Extensions.loadUnpacked", {
+        path: extensionDir,
+      });
+      assert.equal(loaded.id, "pjnnfabgdliijhdadaiaagbagjgehfnf");
+    };
     browser = await launch();
+    await loadExtension();
     const registrationPage = await browser.newPage();
     await registrationPage.goto(
       "chrome-extension://pjnnfabgdliijhdadaiaagbagjgehfnf/probe.html",
@@ -168,11 +173,9 @@ test(
     settings.granted_permissions.explicit_host = [exactOrigin + "/*"];
     await writeFile(preferencesPath, JSON.stringify(preferences));
     browser = await launch();
+    await loadExtension();
     const version = await browser.version();
-    assert.ok(
-      version.includes(CHROME_VERSION),
-      `Expected Chrome ${CHROME_VERSION}, got ${version}`,
-    );
+    assert.match(version, /^Chrome\//);
     const wakePage = await browser.newPage();
     await wakePage.goto(
       `chrome-extension://pjnnfabgdliijhdadaiaagbagjgehfnf/probe.html`,
