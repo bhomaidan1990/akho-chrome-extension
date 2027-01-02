@@ -55,4 +55,4 @@ standalone checkout with those tests skipped.
 - Manifest V3 only
 - Requires Chrome features: service worker modules, `chrome.debugger`,
   `chrome.scripting.executeScript`, optional host permissions, side panel
-- Tested against modern Chrome (CDP 1.3 Runtime / Log domains)
+- CDP 1.3 Runtime / Log domains for console capture and evaluation

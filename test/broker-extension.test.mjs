@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 let createBridge, until;
-try {
+const desktopPresent = existsSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../desktop"),
+);
+if (desktopPresent) {
   ({ createBridge, until } = await import("./support/bridgeHarness.mjs"));
-} catch (error) {
-  if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
 }
 const brokerTest = createBridge
   ? test

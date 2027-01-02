@@ -44,9 +44,8 @@ test("browser access is optional and requested per site; loopback hosts are expl
   const hosts = manifest.host_permissions ?? [];
   assert.ok(hosts.includes("http://127.0.0.1/*"));
   assert.ok(hosts.includes("http://localhost/*"));
-  assert.ok(
-    hosts.includes("ws://127.0.0.1/*") || hosts.includes("ws://localhost/*"),
-  );
+  assert.ok(hosts.includes("ws://127.0.0.1/*"));
+  assert.ok(hosts.includes("ws://localhost/*"));
 });
 
 test("service worker uses the registered native host and pins grant identity", () => {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,12 +10,13 @@ import puppeteer from "puppeteer";
 import test from "node:test";
 
 let encodeNativeMessage, NativeMessageDecoder;
-try {
+const desktopPresent = existsSync(
+  path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../desktop"),
+);
+if (desktopPresent) {
   ({ encodeNativeMessage, NativeMessageDecoder } = await import(
     "../../desktop/src/nativeHost/protocol.mjs"
   ));
-} catch (error) {
-  if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
 }
 
 const EXTENSION_ID = "pjnnfabgdliijhdadaiaagbagjgehfnf";
